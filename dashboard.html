@@ -173,6 +173,18 @@
             margin-bottom: 4px;
         }
 
+        .todo-mail-btn {
+            background: #0284c7;
+            font-size: 11px;
+            padding: 2px 8px;
+            height: auto;
+            margin-right: 4px;
+        }
+
+        .todo-mail-btn:hover {
+            background: #0369a1;
+        }
+
         .todo-reset-btn {
             background: #64748b;
             font-size: 11px;
@@ -572,7 +584,10 @@
             <div class="todo-box">
                 <div class="todo-header-row">
                     <div class="box-title" style="margin-bottom:0;">ToDoリスト（本日のタスク）</div>
-                    <button class="todo-reset-btn" onclick="resetTodos()">一括リセット</button>
+                    <div>
+                        <button class="todo-mail-btn" onclick="sendTodoEmail()" title="ToDoリストとふせんメモの内容をメール作成画面へ送ります">メールで記録</button>
+                        <button class="todo-reset-btn" onclick="resetTodos()">一括リセット</button>
+                    </div>
                 </div>
                 <div class="todo-input-row" style="margin-top: 6px;">
                     <input type="text" id="todoInput" placeholder="新しいタスクを入力..." onkeypress="handleTodoKey(event)">
@@ -887,6 +902,71 @@
             
             saveTodos(defaultTodos);
             renderTodos();
+        }
+
+        function sendTodoEmail() {
+            const MY_EMAIL = "nsokatg@gmail.com";
+
+            const todos = getTodos();
+            saveNotes(); // 最新のふせん入力内容を保存
+            const notes = getNotes();
+
+            if (todos.length === 0 && notes.length === 0) {
+                alert("送信するToDoリストおよびふせんメモがありません。");
+                return;
+            }
+
+            // 今日の日付を取得
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = now.getMonth() + 1;
+            const d = now.getDate();
+            const days = ["日", "月", "火", "水", "木", "金", "土"];
+            const dayOfWeek = days[now.getDay()];
+            const dateStr = `${y}年${m}月${d}日(${dayOfWeek})`;
+
+            // 完了・未完了の集計
+            const completedCount = todos.filter(t => t.completed).length;
+            const totalCount = todos.length;
+
+            // 件名
+            const subject = `【業務記録】${dateStr} ToDo実績・メモ（${completedCount}/${totalCount}完了）`;
+
+            // 本文の組み立て
+            let body = `${dateStr} の業務記録です。\n\n`;
+            body += `■ ToDoリスト実績（達成: ${completedCount} / ${totalCount} 件）\n`;
+            body += `----------------------------------------\n`;
+
+            if (todos.length > 0) {
+                todos.forEach(todo => {
+                    const status = todo.completed ? "[✓] 完了　：" : "[ ] 未完了：";
+                    body += `${status} ${todo.text}\n`;
+                });
+            } else {
+                body += `（登録されたタスクはありません）\n`;
+            }
+
+            body += `----------------------------------------\n\n`;
+
+            // ふせんメモの追記（空のふせんは除外）
+            const validNotes = notes.filter(n => n.text && n.text.trim() !== "");
+            body += `■ クイックメモ（ふせん）記録（${validNotes.length} 件）\n`;
+            body += `----------------------------------------\n`;
+
+            if (validNotes.length > 0) {
+                validNotes.forEach((note, index) => {
+                    const created = note.createdAt ? ` [${note.createdAt}]` : "";
+                    body += `(${index + 1})${created}\n${note.text.trim()}\n\n`;
+                });
+            } else {
+                body += `（記録されたふせんメモはありません）\n`;
+            }
+
+            body += `----------------------------------------\n`;
+
+            // 標準メーラーを起動
+            const mailtoUrl = `mailto:${encodeURIComponent(MY_EMAIL)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+            window.location.href = mailtoUrl;
         }
 
 
