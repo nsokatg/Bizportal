@@ -81,8 +81,13 @@
             transition: background 0.15s;
         }
 
-        button:hover {
+        button:hover:not(:disabled) {
             background: #1d4ed8;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: default;
         }
 
         /* 検索バーのスタイル */
@@ -353,6 +358,8 @@
             align-items: center;
             font-size: 13px;
             font-weight: bold;
+            gap: 8px;
+            flex-wrap: wrap;
         }
 
         .memo-container {
@@ -603,7 +610,11 @@
         <div class="memo-section">
             <div class="memo-header">
                 <span>クイックメモ（ふせん）</span>
-                <button class="add-note-btn" onclick="addNote()">＋ ふせんを追加</button>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <button id="pullInboxBtn" class="add-note-btn" onclick="pullFromStickyBoard()">掲示板から取込</button>
+                    <button class="add-note-btn" onclick="configureBoardUrl()">掲示板URL設定</button>
+                    <button class="add-note-btn" onclick="addNote()">＋ ふせんを追加</button>
+                </div>
             </div>
             <div id="memoContainer" class="memo-container">
                 <!-- ふせんがここに動的に追加されます -->
@@ -1152,22 +1163,17 @@
                     copyNoteToTodo(textarea.value);
                 };
 
-                const keepBtn = document.createElement("button");
-                keepBtn.className = "keep-btn";
-                keepBtn.textContent = "Keepへ送る";
-                keepBtn.onclick = () => {
-                    navigator.clipboard.writeText(textarea.value).then(() => {
-                        alert("メモの内容をクリップボードにコピーしました。\nGoogle Keepが開きますので、新規メモに貼り付けてください。");
-                        window.open("https://keep.google.com/", "_blank");
-                    }).catch(err => {
-                        console.error("コピー失敗", err);
-                        window.open("https://keep.google.com/", "_blank");
-                    });
+                const boardSendBtn = document.createElement("button");
+                boardSendBtn.className = "keep-btn";
+                boardSendBtn.textContent = "掲示板へ送る";
+                boardSendBtn.title = "このふせんの内容を sticky_board へ送信します";
+                boardSendBtn.onclick = () => {
+                    sendNoteToStickyBoard(textarea.value, card.dataset.color || "yellow", boardSendBtn);
                 };
 
                 actionBtns.appendChild(deleteBtn);
                 actionBtns.appendChild(todoSendBtn);
-                actionBtns.appendChild(keepBtn);
+                actionBtns.appendChild(boardSendBtn);
 
                 footer.appendChild(leftGroup);
                 footer.appendChild(actionBtns);
@@ -1234,6 +1240,176 @@
             renderTodos();
 
             document.querySelector(".todo-box").scrollIntoView({ behavior: "smooth" });
+        }
+
+        const DEFAULT_BOARD_GAS_URL = "https://script.google.com/macros/s/AKfycbyiZcrjF5CxaPHFujc_SQeqONOKEr48VobQXdD7azzgyJ22520m77r3w1pTVoanU_kB/exec";
+        const BOARD_GAS_URL_KEY = "sticky_board_gas_url_v1";
+
+        function getBoardGasUrl() {
+            const saved = localStorage.getItem(BOARD_GAS_URL_KEY);
+            return (saved !== null && saved.trim() !== "") ? saved.trim() : DEFAULT_BOARD_GAS_URL;
+        }
+
+        function configureBoardUrl() {
+            const current = getBoardGasUrl();
+            const input = prompt("sticky_board のGAS WebアプリURLを入力してください:", current);
+            if (input !== null) {
+                localStorage.setItem(BOARD_GAS_URL_KEY, input.trim());
+                alert("sticky_board のURLを保存しました。");
+            }
+        }
+
+        async function sendNoteToStickyBoard(text, color, btnEl) {
+            const trimmed = (text || "").trim();
+            if (!trimmed) {
+                alert("ふせんの内容が空のため、掲示板へ送信できません。");
+                return;
+            }
+
+            const gasUrl = getBoardGasUrl();
+            if (!gasUrl) {
+                alert("GAS WebアプリURLが設定されていません。「掲示板URL設定」から入力してください。");
+                return;
+            }
+
+            const colorMap = {
+                yellow: "yellow",
+                pink: "pink",
+                green: "green",
+                blue: "blue",
+                purple: "pink"
+            };
+            const mappedColor = colorMap[color] || "yellow";
+
+            const origLabel = btnEl.textContent;
+            btnEl.disabled = true;
+            btnEl.textContent = "送信中...";
+
+            try {
+                const res = await fetch(gasUrl, {
+                    method: "POST",
+                    headers: { "Content-Type": "text/plain;charset=utf-8" },
+                    body: JSON.stringify({
+                        action: "append",
+                        note: {
+                            id: "note_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+                            text: trimmed,
+                            color: mappedColor
+                        }
+                    })
+                });
+                const data = await res.json();
+                if (data && data.ok) {
+                    btnEl.textContent = "送信完了!";
+                    setTimeout(() => {
+                        btnEl.textContent = origLabel;
+                        btnEl.disabled = false;
+                    }, 1500);
+                } else {
+                    throw new Error((data && data.error) || "送信に失敗しました");
+                }
+            } catch (err) {
+                alert("sticky_board への送信に失敗しました: " + err.message);
+                btnEl.textContent = origLabel;
+                btnEl.disabled = false;
+            }
+        }
+
+        async function pullFromStickyBoard() {
+            const gasUrl = getBoardGasUrl();
+            if (!gasUrl) {
+                alert("GAS WebアプリURLが設定されていません。「掲示板URL設定」から入力してください。");
+                return;
+            }
+
+            const pullBtn = document.getElementById("pullInboxBtn");
+            const origLabel = pullBtn ? pullBtn.textContent : "掲示板から取込";
+            if (pullBtn) {
+                pullBtn.disabled = true;
+                pullBtn.textContent = "取込中...";
+            }
+
+            try {
+                const sep = gasUrl.includes("?") ? "&" : "?";
+                const res = await fetch(`${gasUrl}${sep}mode=inbox`, { method: "GET" });
+                const data = await res.json();
+
+                if (!data || !data.ok) {
+                    throw new Error((data && data.error) || "受信キューの取得に失敗しました");
+                }
+
+                const inbox = Array.isArray(data.inbox) ? data.inbox : [];
+                if (inbox.length === 0) {
+                    alert("取り込む新しいアイテムはありません。");
+                    return;
+                }
+
+                saveNotes();
+                const currentNotes = getNotes();
+                const currentTodos = getTodos();
+                const processedIds = [];
+
+                let addedNotesCount = 0;
+                let addedTodosCount = 0;
+
+                inbox.forEach((item, idx) => {
+                    const text = String(item.text || "").trim();
+                    if (!text) {
+                        if (item.id) processedIds.push(item.id);
+                        return;
+                    }
+
+                    const ts = Date.now() + idx;
+                    if (item.target === "todo") {
+                        currentTodos.push({
+                            id: ts,
+                            text: text,
+                            completed: false
+                        });
+                        addedTodosCount++;
+                    } else {
+                        const allowedColors = ["yellow", "pink", "green", "blue", "purple"];
+                        const noteColor = allowedColors.includes(item.color) ? item.color : "yellow";
+                        currentNotes.push({
+                            id: ts,
+                            text: text,
+                            color: noteColor,
+                            size: "medium",
+                            createdAt: formatTimestamp(ts)
+                        });
+                        addedNotesCount++;
+                    }
+
+                    if (item.id) {
+                        processedIds.push(item.id);
+                    }
+                });
+
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(currentNotes));
+                saveTodos(currentTodos);
+                renderNotes();
+                renderTodos();
+
+                if (processedIds.length > 0) {
+                    await fetch(gasUrl, {
+                        method: "POST",
+                        headers: { "Content-Type": "text/plain;charset=utf-8" },
+                        body: JSON.stringify({
+                            action: "ack_dashboard_inbox",
+                            ids: processedIds
+                        })
+                    });
+                }
+
+                alert(`取り込み完了（ふせん: ${addedNotesCount}件 / ToDo: ${addedTodosCount}件）`);
+            } catch (err) {
+                alert("掲示板からの取込に失敗しました: " + err.message);
+            } finally {
+                if (pullBtn) {
+                    pullBtn.textContent = origLabel;
+                    pullBtn.disabled = false;
+                }
+            }
         }
 
         // 初期ロード実行
